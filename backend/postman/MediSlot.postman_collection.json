@@ -1,0 +1,216 @@
+{
+  "info": {
+    "name": "MediSlot API (ITUE301 Set B)",
+    "description": "Run the requests top to bottom. Tokens, doctorId and appointmentId are saved automatically into collection variables.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "patientToken", "value": "" },
+    { "key": "doctorToken", "value": "" },
+    { "key": "doctorId", "value": "" },
+    { "key": "appointmentId", "value": "" },
+    { "key": "bookingDate", "value": "" }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// bookingDate = tomorrow (YYYY-MM-DD) so the date is never in the past",
+          "if (!pm.collectionVariables.get('bookingDate')) {",
+          "  const d = new Date(Date.now() + 24*60*60*1000);",
+          "  const pad = n => String(n).padStart(2, '0');",
+          "  pm.collectionVariables.set('bookingDate', `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`);",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Register patient (201)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/register",
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Test Patient\",\n  \"email\": \"testpatient{{$timestamp}}@mail.com\",\n  \"password\": \"Test@123\",\n  \"phone\": \"9123456780\",\n  \"role\": \"admin\"\n}" }
+      }
+    },
+    {
+      "name": "2. Register duplicate email (409)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/register",
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Duplicate\",\n  \"email\": \"patient@medislot.com\",\n  \"password\": \"Test@123\",\n  \"phone\": \"9123456780\"\n}" }
+      }
+    },
+    {
+      "name": "3. Register invalid phone (400 ValidationError)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/register",
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Bad Phone\",\n  \"email\": \"badphone{{$timestamp}}@mail.com\",\n  \"password\": \"Test@123\",\n  \"phone\": \"12345\"\n}" }
+      }
+    },
+    {
+      "name": "4. Login patient (200)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const body = pm.response.json();",
+        "if (body.data) pm.collectionVariables.set('patientToken', body.data.token);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/login",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"patient@medislot.com\",\n  \"password\": \"Patient@123\"\n}" }
+      }
+    },
+    {
+      "name": "5. Login doctor (200)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const body = pm.response.json();",
+        "if (body.data) pm.collectionVariables.set('doctorToken', body.data.token);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/login",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"doctor@medislot.com\",\n  \"password\": \"Doctor@123\"\n}" }
+      }
+    },
+    {
+      "name": "6. Get doctors (X-Cache MISS then HIT)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "console.log('X-Cache:', pm.response.headers.get('X-Cache'), pm.response.responseTime + ' ms');",
+        "const available = pm.response.json().data.find(d => d.isAvailable);",
+        "if (available) pm.collectionVariables.set('doctorId', available._id);"
+      ] } }],
+      "request": { "method": "GET", "url": "{{baseUrl}}/doctors" }
+    },
+    {
+      "name": "7. Book appointment (201)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const body = pm.response.json();",
+        "if (pm.response.code === 201) pm.collectionVariables.set('appointmentId', body.data._id);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{patientToken}}" }
+        ],
+        "url": "{{baseUrl}}/appointments",
+        "body": { "mode": "raw", "raw": "{\n  \"doctorId\": \"{{doctorId}}\",\n  \"date\": \"{{bookingDate}}\",\n  \"timeSlot\": \"10:30\",\n  \"visitType\": \"video\",\n  \"fee\": 1\n}" }
+      }
+    },
+    {
+      "name": "8. Book SAME slot again (409)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{patientToken}}" }
+        ],
+        "url": "{{baseUrl}}/appointments",
+        "body": { "mode": "raw", "raw": "{\n  \"doctorId\": \"{{doctorId}}\",\n  \"date\": \"{{bookingDate}}\",\n  \"timeSlot\": \"10:30\",\n  \"visitType\": \"in-person\"\n}" }
+      }
+    },
+    {
+      "name": "9. Book with invalid body (400 from validateAppointment)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{patientToken}}" }
+        ],
+        "url": "{{baseUrl}}/appointments",
+        "body": { "mode": "raw", "raw": "{\n  \"doctorId\": \"123\",\n  \"date\": \"2020-01-01\",\n  \"timeSlot\": \"15:00\",\n  \"visitType\": \"home\"\n}" }
+      }
+    },
+    {
+      "name": "10. Book without token (401)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/appointments",
+        "body": { "mode": "raw", "raw": "{}" }
+      }
+    },
+    {
+      "name": "11. My appointments (200)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{patientToken}}" }],
+        "url": "{{baseUrl}}/appointments/my"
+      }
+    },
+    {
+      "name": "12. Doctor moves status to checked-in (200)",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{doctorToken}}" }
+        ],
+        "url": "{{baseUrl}}/appointments/{{appointmentId}}/status",
+        "body": { "mode": "raw", "raw": "{\n  \"status\": \"checked-in\"\n}" }
+      }
+    },
+    {
+      "name": "13. Skip a status (400)",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{doctorToken}}" }
+        ],
+        "url": "{{baseUrl}}/appointments/{{appointmentId}}/status",
+        "body": { "mode": "raw", "raw": "{\n  \"status\": \"completed\"\n}" }
+      }
+    },
+    {
+      "name": "14. Patient tries status change (403)",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{patientToken}}" }
+        ],
+        "url": "{{baseUrl}}/appointments/{{appointmentId}}/status",
+        "body": { "mode": "raw", "raw": "{\n  \"status\": \"in-consultation\"\n}" }
+      }
+    },
+    {
+      "name": "15. Cancel own appointment (400 if not booked / 200 if booked)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Authorization", "value": "Bearer {{patientToken}}" }],
+        "url": "{{baseUrl}}/appointments/{{appointmentId}}/cancel"
+      }
+    },
+    {
+      "name": "16. Cancel with invalid id (400 CastError)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Authorization", "value": "Bearer {{patientToken}}" }],
+        "url": "{{baseUrl}}/appointments/not-an-id/cancel"
+      }
+    },
+    {
+      "name": "17. Doctor toggles availability (cache invalidated)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Authorization", "value": "Bearer {{doctorToken}}" }],
+        "url": "{{baseUrl}}/doctors/{{doctorId}}"
+      }
+    },
+    {
+      "name": "18. Unknown route (404)",
+      "request": { "method": "GET", "url": "{{baseUrl}}/does-not-exist" }
+    }
+  ]
+}
